@@ -72,55 +72,56 @@ python server.py --host 0.0.0.0       # ALSO expose to your Wi-Fi/LAN for phone 
 
 Keep the PC awake and the server running if you want the local live-price mode; a small always-on device (e.g. a Raspberry Pi on the same network) works too.
 
-## GitHub Actions
-`.github/workflows/daily-deals.yml` (at the repository root) runs daily at 06:00 UTC (11:30 IST) and on manual trigger. Add these repository secrets:
+## Always-on home publisher (full live prices)
 
-| Secret | Purpose |
-|---|---|
-| `PINCODE`, `CITY` | Delivery location (defaults 122011 / Gurgaon) |
-| `MAX_ITEMS`, `GOOD_DEAL_RATIO` | Tuning (optional) |
-| `PAGE_PASSPHRASE` | Passphrase that encrypts the public page and the committed watchlist |
-| `EMAIL_MODE` | `file` or `smtp` |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | SMTP credentials |
-| `EMAIL_TO`, `EMAIL_FROM` | Recipients / sender |
+The public PWA is served from **GitHub Pages** using the `gh-pages` branch. A script on an always-on device at home (`home_publish.py` on a Raspberry Pi, mini-PC, or old Android phone) refreshes all 201 items from your home IP with a saved Amazon login, encrypts the page with `PAGE_PASSPHRASE`, and force-pushes a single-commit site to `gh-pages`. The phone only opens the GitHub Pages link — it never talks to the home device.
 
-The workflow publishes `shopping_page.html` (plus the PWA manifest, service worker and icons) to **GitHub Pages** — in repo Settings → Pages set Source to **GitHub Actions**, then the app is available at `https://<username>.github.io/<repo>/` and refreshes after every daily run. On a public repo (free plan) the embedded shopping data and the committed watchlist are encrypted with `PAGE_PASSPHRASE`; the plain HTML/text reports are uploaded as a workflow artifact only for private repositories, so item names are not exposed publicly.
+**Why this setup**
+- Blinkit and Amazon block GitHub's datacenter IPs / logged-out browser; the home device has your residential IP and a one-time Amazon sign-in, so all five platforms get full live coverage.
+- If the home device is off or loses internet, GitHub Pages keeps serving the last published encrypted snapshot.
 
-The workflow installs Playwright Chromium (`python -m playwright install --with-deps chromium`) for the Amazon browser fallback and the Blinkit browser search. GitHub's datacenter IPs may still get more bot-blocks than your home connection; in that case Amazon items degrade to `historical` in the daily run, and Blinkit may be blocked or unavailable from the runner (its options are simply omitted when no live search result comes back). Instamart uses plain HTTP requests to public product pages, so it works from the runner too, though quick-commerce prices are most reliable in the local live server run.
+**One-time setup on the home device**
+1. Install Python 3.11+, Git and Playwright Chromium:
+   ```bash
+   git clone https://github.com/ras212000-cloud/shopping-agent.git
+   cd shopping-agent/daily_price_agent
+   pip install -r requirements.txt
+   python -m playwright install chromium        # Raspberry Pi/Linux: add --with-deps (needs sudo)
+   ```
+2. Sign in to Amazon once in the agent's browser profile (needs a desktop session; close Chrome when done):
+   ```bash
+   python amazon_login.py
+   ```
+   The profile is stored locally (`%LOCALAPPDATA%\daily_price_agent\browser_profile` on Windows, `~/.local/share/daily_price_agent/browser_profile` on Linux) and is never committed. If the Amazon session expires later, run `python amazon_login.py` again.
+3. Create `daily_price_agent/.env` (gitignored — never commit it) with the same passphrase that encrypted the watchlist:
+   ```env
+   PAGE_PASSPHRASE=<your passphrase>
+   # optional overrides: PINCODE=122011 CITY=Gurgaon STATE=Haryana
+   ```
+4. Give the device push access to the repo:
+   - Easiest: `gh auth login` then `gh auth setup-git`, or
+   - Add an SSH deploy key with write access and use the SSH remote URL.
+   Confirm with `git ls-remote origin`.
+5. Publish once and verify:
+   ```bash
+   python home_publish.py --skip-refresh   # republish current day's prices
+   python home_publish.py                  # full fresh check + publish
+   ```
+   The script refuses to publish if the page is not encrypted.
+6. Schedule it daily (example 11:30 AM local time):
+   - **Windows Task Scheduler:** Program `python`, Arguments `home_publish.py`, Start in `...\shopping-agent\daily_price_agent`.
+   - **Raspberry Pi/Linux cron:** `30 11 * * * cd /path/to/shopping-agent/daily_price_agent && /usr/bin/python3 home_publish.py >> output/home_publish.log 2>&1`
+   - **Android/Termux:** run inside a Linux proot/Termux environment with Python, Git and Chromium; schedule with `termux-job-scheduler` or cronie, keep it charging, and disable battery optimization.
+7. GitHub **Settings → Pages** is already set to **Deploy from a branch → `gh-pages` / (root)**. The app URL is `https://ras212000-cloud.github.io/shopping-agent/`.
 
-On a public repo the workflow refuses to publish if `PAGE_PASSPHRASE` is missing, and it makes a tiny daily heartbeat commit (`.github/last-run.txt`) so GitHub does not pause the schedule after 60 days without repository activity.
+**Regenerate the encrypted watchlist (only when the watchlist changes)**
+- From `daily_price_agent`, with `PAGE_PASSPHRASE` set in `.env` or the environment:
+  `python secure_watchlist.py encrypt ../shopping_agent/output/watchlist_all.json ../shopping_agent/output/watchlist_all.json.enc`
+- Commit and push only the `.enc` file; the plain watchlist is gitignored.
 
 ## Android phone (installable app, free, no usage limits)
 
-The page is a PWA: on Android Chrome it installs to the home screen, opens full-screen like an app, works offline with the last snapshot, and updates after each daily run. A **public** GitHub repo keeps everything free: GitHub Pages is free for public repos and Actions minutes are unlimited for public repos. Encryption keeps the shopping list private without a paid plan.
-
-**One-time setup**
-
-1. Pick a passphrase (8+ characters, not reused anywhere). Encrypt the watchlist; the plain file stays out of git:
-   ```bash
-   cd daily_price_agent
-   python secure_watchlist.py encrypt ../shopping_agent/output/watchlist_all.json ../shopping_agent/output/watchlist_all.json.enc
-   cd ..
-   ```
-   Only `watchlist_all.json.enc` is committed (the plain `watchlist_all.json` is gitignored).
-2. Create an empty **public** repository on GitHub (do not add a README), then push this project from the project root (the repository is already initialised on branch `main`; otherwise run `git init -b main` first):
-   ```bash
-   git config user.name "Your Name"
-   git config user.email "you@example.com"
-   git add .
-   git commit -m "Shopping agent with Android app"
-   git remote add origin https://github.com/<username>/<repo>.git
-   git push -u origin main
-   ```
-   The root `.gitignore` includes only `.github/`, `daily_price_agent/` and `shopping_agent/`, so the other files in this workspace are never pushed. Do not commit the plain watchlist, reports or `.env` (all gitignored).
-3. Repo **Settings → Secrets and variables → Actions**: add `PAGE_PASSPHRASE` with that passphrase (and `PINCODE`/`CITY` if you want to override the defaults). Email/SMTP secrets are optional.
-4. Repo **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-5. Run the workflow once: **Actions → Daily deals → Run workflow**. It checks prices, encrypts the page with `PAGE_PASSPHRASE` and deploys it.
-6. On her Android phone in Chrome, open `https://<username>.github.io/<repo>/`, enter the passphrase once (remembered on that device), then Chrome menu ⋮ → **Add to home screen / Install app**. The icon opens the app full-screen and works offline with the last daily snapshot.
-
-Each daily run refreshes the hosted app; use **Run workflow** in Actions to force a fresh check. To change the passphrase later, re-encrypt the watchlist and update the `PAGE_PASSPHRASE` secret; each device asks for the new passphrase once.
-
-> The cloud run is logged out of Amazon, so Amazon Fresh items show their historical average there (labelled `hist`); Flipkart/Minutes are mostly live, Instamart works from public pages, and Blinkit may be blocked from datacenter IPs (those options are omitted). For full live prices, run `python main.py` locally and use `http://localhost:8765` (or the Wi-Fi URL when started with `--host 0.0.0.0`) on the phone. Never commit the plain watchlist or reports to a public repo.
+The page is a PWA: on Android Chrome it installs to the home screen, opens full-screen like an app, works offline with the last snapshot, and updates after each daily publish. The public page contains only encrypted shopping data; the passphrase is entered once per device and remembered there.
 
 ### Installing and sharing the app (no PC needed on the phone)
 - The app is a **PWA** (installable web app), not an APK. On the phone's Chrome, open the GitHub Pages link, enter the passphrase once, then Chrome menu ⋮ → **Install app / Add to home screen**. It gets a home-screen icon, opens full-screen and keeps working offline with the last daily snapshot.
