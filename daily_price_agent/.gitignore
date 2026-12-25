@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.env
+.browser_profile/
+output/*.html
+output/*.txt
+output/*.json
+output/*.log
+output/*.err
+output/_server.*
+output/icons/
+output/sw.js
+output/manifest.webmanifest
+!output/.gitkeep

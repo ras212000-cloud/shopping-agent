@@ -1,0 +1,5 @@
+﻿.env
+output/*
+!output/watchlist_all.json.enc
+__pycache__/
+*.pyc
