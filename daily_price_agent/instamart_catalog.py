@@ -262,9 +262,15 @@ def _bootstrap_waf_cookies(url: str, timeout: float = 40.0) -> list[dict]:
     with sync_playwright() as pw:
         browser = None
         errors: list[str] = []
-        for extra in ({"channel": "chrome"}, {}):
+        launch_args = list(_WAF_LAUNCH_ARGS)
+        if config.IS_TERMUX:
+            launch_args += config.TERMUX_CHROMIUM_FLAGS
+            attempts = [{"chromium_sandbox": False}]
+        else:
+            attempts = [{"channel": "chrome"}, {}]
+        for extra in attempts:
             try:
-                browser = pw.chromium.launch(headless=True, args=_WAF_LAUNCH_ARGS, **extra)
+                browser = pw.chromium.launch(headless=True, args=launch_args, **extra)
                 break
             except Exception as exc:
                 errors.append(f"{extra.get('channel', 'chromium')}: {exc}")

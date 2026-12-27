@@ -111,13 +111,72 @@ The public PWA is served from **GitHub Pages** using the `gh-pages` branch. A sc
 6. Schedule it daily (example 11:30 AM local time):
    - **Windows Task Scheduler:** Program `python`, Arguments `home_publish.py`, Start in `...\shopping-agent\daily_price_agent`.
    - **Raspberry Pi/Linux cron:** `30 11 * * * cd /path/to/shopping-agent/daily_price_agent && /usr/bin/python3 home_publish.py >> output/home_publish.log 2>&1`
-   - **Android/Termux:** run inside a Linux proot/Termux environment with Python, Git and Chromium; schedule with `termux-job-scheduler` or cronie, keep it charging, and disable battery optimization.
+   - **Android phone (Termux):** run `daily_price_agent/termux_setup.sh` inside Termux — it installs packages, signs in to GitHub, decrypts the watchlist, tests Chromium and schedules `home_publish.py` daily with cronie. Full walkthrough below.
 7. GitHub **Settings → Pages** is already set to **Deploy from a branch → `gh-pages` / (root)**. The app URL is `https://ras212000-cloud.github.io/shopping-agent/`.
 
 **Regenerate the encrypted watchlist (only when the watchlist changes)**
 - From `daily_price_agent`, with `PAGE_PASSPHRASE` set in `.env` or the environment:
   `python secure_watchlist.py encrypt ../shopping_agent/output/watchlist_all.json ../shopping_agent/output/watchlist_all.json.enc`
 - Commit and push only the `.enc` file; the plain watchlist is gitignored.
+
+## Android phone as the always-on publisher (Termux)
+
+The Android phone can run the daily refresh and publish itself inside Termux, with no PC involved. `termux_setup.sh` installs the Termux packages (Chromium, Termux's `playwright` and `python-playwright`, Python libraries, GitHub CLI, cronie), clones this repo, signs in to GitHub, saves `PAGE_PASSPHRASE` to the gitignored `daily_price_agent/.env`, decrypts the watchlist, tests headless Chromium and schedules the daily run (11:30 phone local time by default).
+
+Do **not** `pip install playwright` in Termux: use the Termux packages. Termux's Playwright is patched to drive the system Chromium (`chromium-browser` / `headless_shell`) through Termux's Node.js.
+
+### One-time setup
+1. Install **Termux** from [F-Droid](https://f-droid.org/packages/com.termux/) (or the [GitHub releases](https://github.com/termux/termux-app/releases)). Do **not** use the Play Store build.
+   - Recommended: install **Termux:Boot** from F-Droid and open it once, so the schedule starts again automatically after a phone reboot.
+   - Optional (for Amazon Fresh sign-in): install the **Termux:X11** APK (`termux-x11-default-release.apk`) from the [nightly release](https://github.com/termux/termux-x11/releases/tag/nightly).
+2. Open Termux and run:
+   ```bash
+   pkg install -y curl
+   curl -fsSL https://raw.githubusercontent.com/ras212000-cloud/shopping-agent/main/daily_price_agent/termux_setup.sh -o ~/termux_setup.sh
+   bash ~/termux_setup.sh
+   ```
+3. During setup:
+   - When `gh` prints a one-time code, open <https://github.com/login/device> and enter it while signed in as the GitHub account that owns `ras212000-cloud/shopping-agent` (`ras212000-cloud`). Return to Termux and press Enter if asked.
+   - Enter the app passphrase when prompted (hidden input). Setup verifies it by decrypting `shopping_agent/output/watchlist_all.json.enc`; it is saved only in the gitignored `daily_price_agent/.env` (permissions `600`).
+   - Setup adds `BROWSER_CONCURRENCY=1` and `BLINKIT_WORKERS=1` to `.env` so the phone runs one Amazon browser page and one Blinkit worker. You can tune these later if your phone has RAM to spare.
+   - The first install downloads roughly 500 MB of packages and can take 10–20 minutes on Wi-Fi.
+
+### First full refresh and publish
+Run this once with Termux open and the phone charging:
+```bash
+termux-wake-lock
+cd ~/shopping-agent/daily_price_agent
+python home_publish.py
+```
+It checks all 201 items, builds the encrypted PWA and force-pushes it to `gh-pages`. It usually takes 15–45 minutes on a phone. When it finishes, open the app after a minute or two; the date and live prices should update. If the price check finishes but the push fails, retry just the build and publish with `python home_publish.py --skip-refresh`.
+
+### Amazon Fresh sign-in (recommended, one-time)
+Without an Amazon login, many Amazon Fresh grocery items show their historical price instead of a live price. To sign in on the phone:
+1. Install the Termux:X11 app APK (link above) and open it once.
+2. In Termux run:
+   ```bash
+   bash ~/shopping-agent/daily_price_agent/termux_amazon_login.sh
+   ```
+3. In the Termux:X11 window, sign in to Amazon.in (including OTP), wait until the script says signed-in was detected, then close the Chromium window. The cookies stay in `~/.local/share/daily_price_agent/browser_profile` on the phone and are reused by headless runs.
+
+If the Termux:X11 window is black, exit it from its notification, then start it manually with `termux-x11 :0 -legacy-drawing >/dev/null 2>&1 &`, `export DISPLAY=:0`, and run `python amazon_login.py` from `~/shopping-agent/daily_price_agent`.
+
+### Daily schedule and logs
+- `crond` runs `~/.termux/shopping-agent-daily.sh` every day at **11:30 AM phone local time** (it skips a run if another `home_publish.py` is still running). Change the time with `crontab -e`, or rerun setup with a custom schedule, e.g. `PUBLISH_CRON_SCHEDULE='0 9 * * *' bash ~/termux_setup.sh`.
+- Check the schedule with `crontab -l` and `pgrep -a crond`.
+- Watch runs with `tail -f ~/shopping-agent/daily_price_agent/output/home_publish.log`.
+- Pull code updates later with `git -C ~/shopping-agent pull --ff-only` (or rerun `termux_setup.sh`).
+- `home_publish.py` decrypts the watchlist from `watchlist_all.json.enc` on every run, so pushing an updated `.enc` file to `main` is enough.
+
+### Keep Android from killing the job
+- Keep the phone charging; the wake lock costs battery.
+- Settings → Apps → Termux → Battery → **Unrestricted** (disable battery optimization). Do the same for Termux:Boot if installed.
+- On Android 14+, turn on Developer options → **Disable child process restrictions** if your phone has it. On Android 12/13 or if that toggle is missing, connect USB debugging once and run:
+  ```bash
+  adb shell settings put global settings_enable_monitor_phantom_procs false
+  ```
+- Some manufacturers (Xiaomi/MIUI, Samsung, Oppo, Vivo, etc.) also have their own autostart or battery-saver settings; allow Termux to run in the background there too.
+- Open Termux once after a reboot if Termux:Boot is not installed/opened.
 
 ## Android phone (installable app, free, no usage limits)
 

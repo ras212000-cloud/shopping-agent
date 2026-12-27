@@ -13,11 +13,16 @@ What it does
 ------------
 1. Loads local settings from ``daily_price_agent/.env`` (gitignored), including
    ``PAGE_PASSPHRASE``.
-2. Runs ``main.py --email`` to refresh prices (unless ``--skip-refresh``).
-3. Runs ``build_shopping_page.py`` to write the encrypted PWA files.
-4. Refuses to publish unless the generated page is encrypted.
-5. Force-pushes a single-commit site (``index.html``, manifest, service worker,
+2. Decrypts ``../shopping_agent/output/watchlist_all.json.enc`` with the same
+   passphrase into the gitignored plain watchlist, so a fresh clone on an
+   Android phone (Termux) works without copying files from a PC.
+3. Runs ``main.py --email`` to refresh prices (unless ``--skip-refresh``).
+4. Runs ``build_shopping_page.py`` to write the encrypted PWA files.
+5. Refuses to publish unless the generated page is encrypted.
+6. Force-pushes a single-commit site (``index.html``, manifest, service worker,
    icons) to the ``gh-pages`` branch. GitHub Pages serves that branch.
+
+On Android, run this inside Termux (see README.md and termux_setup.sh).
 
 Usage
 -----
@@ -32,6 +37,7 @@ the ``origin`` remote URL (or ``--remote`` / ``PUBLISH_REMOTE``).
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -63,6 +69,52 @@ def load_env_file(path: Path) -> None:
             value = value[1:-1]
         if key:
             os.environ.setdefault(key, value)
+
+
+def ensure_watchlist(
+    passphrase: str,
+    plain: Path | None = None,
+    encrypted: Path | None = None,
+) -> Path:
+    """Make the plain watchlist available on a fresh clone (e.g. Termux).
+
+    Only the encrypted ``watchlist_all.json.enc`` is committed. Whenever it is
+    present, decrypt it with PAGE_PASSPHRASE so the local plain file matches the
+    latest watchlist. A wrong passphrase fails immediately, before the long
+    price check starts.
+    """
+    watch_dir = BASE_DIR.parent / "shopping_agent" / "output"
+    plain = plain or (watch_dir / "watchlist_all.json")
+    encrypted = encrypted or (watch_dir / "watchlist_all.json.enc")
+
+    if encrypted.exists():
+        from secure_data import decrypt_bytes
+
+        try:
+            blob = json.loads(encrypted.read_text(encoding="utf-8"))
+            raw = decrypt_bytes(blob, passphrase)
+            json.loads(raw.decode("utf-8"))
+        except ValueError as exc:
+            raise SystemExit(
+                f"Cannot decrypt {encrypted} with PAGE_PASSPHRASE: {exc}. "
+                "Use the same passphrase that unlocks the shopping app."
+            )
+        except Exception as exc:
+            raise SystemExit(f"Cannot read encrypted watchlist {encrypted}: {exc}")
+        plain.parent.mkdir(parents=True, exist_ok=True)
+        plain.write_bytes(raw)
+        try:
+            os.chmod(plain, 0o600)
+        except OSError:
+            pass
+        print(f"Decrypted watchlist -> {plain} ({len(raw):,} bytes)", flush=True)
+        return plain
+
+    if not plain.exists() or plain.stat().st_size == 0:
+        raise SystemExit(
+            f"Missing watchlist: neither {plain} nor {encrypted} exists."
+        )
+    return plain
 
 
 def run(cmd: list[str], *, cwd: Path, env: dict[str, str], label: str) -> None:
@@ -188,6 +240,8 @@ def main() -> int:
     project_root = BASE_DIR.parent
     env = dict(os.environ)
     env["PAGE_PASSPHRASE"] = passphrase
+
+    ensure_watchlist(passphrase)
 
     if not args.skip_refresh:
         run([sys.executable, str(BASE_DIR / "main.py"), "--email"],

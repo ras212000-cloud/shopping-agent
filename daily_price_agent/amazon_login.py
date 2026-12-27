@@ -1,19 +1,24 @@
-"""Open a visible Chrome window with the agent's browser profile so you can
+"""Open a visible browser window with the agent's browser profile so you can
 sign in to Amazon.in once (including OTP).
 
-The cookies stay in `.browser_profile/`, which is the same profile the price
-checkers use for live Amazon prices (including Amazon Fresh once signed in).
+The cookies stay in the local browser-profile folder, which is the same profile
+the price checkers use for live Amazon prices (including Amazon Fresh once
+signed in).
 
 Usage:
   python amazon_login.py                    # opens Amazon.in sign-in
   python amazon_login.py --url https://www.amazon.in/fresh
 
-Close the Chrome window when you are done. Stop the server first if it is
+On Android/Termux use the helper instead (needs Termux:X11):
+  bash termux_amazon_login.sh
+
+Close the browser window when you are done. Stop the server first if it is
 running (`Ctrl+C` in its window), because Chrome locks the profile folder.
 """
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -59,11 +64,28 @@ def main() -> int:
         print("Run: pip install -r requirements.txt")
         return 1
 
-    config.ensure_profile_dir()
+    data_dir = config.ensure_profile_dir()
+    if config.IS_TERMUX and not os.environ.get("DISPLAY"):
+        print("Termux needs a local X display for the interactive Amazon sign-in.")
+        print("1. Install the Termux:X11 app APK from")
+        print("   https://github.com/termux/termux-x11/releases/tag/nightly")
+        print("2. Run this in Termux:")
+        print("     bash ~/shopping-agent/daily_price_agent/termux_amazon_login.sh")
+        return 1
 
     with sync_playwright() as p:
-        try:
-            ctx = p.chromium.launch_persistent_context(
+        if config.IS_TERMUX:
+            launch_kwargs = dict(
+                user_data_dir=str(PROFILE_DIR),
+                headless=False,
+                viewport={"width": 1280, "height": 900},
+                chromium_sandbox=False,
+                args=LAUNCH_ARGS + config.TERMUX_CHROMIUM_FLAGS,
+                user_agent=config.USER_AGENT,
+                locale="en-IN",
+            )
+        else:
+            launch_kwargs = dict(
                 user_data_dir=str(PROFILE_DIR),
                 channel="chrome",
                 headless=False,
@@ -71,9 +93,11 @@ def main() -> int:
                 chromium_sandbox=True,
                 args=LAUNCH_ARGS,
             )
+        try:
+            ctx = p.chromium.launch_persistent_context(**launch_kwargs)
         except Exception as exc:
-            print("Could not open Chrome with the agent profile.")
-            print("The server or another browser may still be using .browser_profile.")
+            print("Could not open the browser with the agent profile.")
+            print(f"The server or another browser may still be using {data_dir}.")
             print(f"Details: {str(exc)[:400]}")
             return 1
 
@@ -84,10 +108,10 @@ def main() -> int:
             print(f"Navigation warning: {str(exc)[:200]}")
 
         print("=" * 62, flush=True)
-        print("  Chrome window opened.", flush=True)
+        print("  Browser window opened.", flush=True)
         print("  1. Sign in to Amazon.in in that window (OTP if asked).", flush=True)
-        print("  2. When done, CLOSE the Chrome window.", flush=True)
-        print("  The login stays saved in .browser_profile for the agent.", flush=True)
+        print("  2. When done, CLOSE the browser window.", flush=True)
+        print(f"  The login stays saved in {PROFILE_DIR} for the agent.", flush=True)
         print("=" * 62, flush=True)
 
         last_signed_in = False
@@ -116,7 +140,7 @@ def main() -> int:
                 pass
 
         if last_signed_in:
-            print("Done: Amazon login saved in .browser_profile.", flush=True)
+            print(f"Done: Amazon login saved in {PROFILE_DIR}.", flush=True)
         else:
             print("Window closed. (No signed-in Amazon session was detected.)", flush=True)
     return 0

@@ -1,0 +1,7 @@
+# Python packages for Termux installed with pip.
+# Playwright and cryptography come from Termux packages instead:
+#   pkg install python-playwright python-cryptography
+# (Do NOT pip-install `playwright` on Termux; the Termux package wires it to
+# the system Chromium and Termux's Node.js.)
+requests>=2.31
+beautifulsoup4>=4.12

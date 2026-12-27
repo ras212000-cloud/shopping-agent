@@ -171,7 +171,8 @@ class BrowserFetcher:
                 )
                 self._thread.start()
                 atexit.register(self.close)
-        self._ready.wait(timeout=45)
+        # Phones can be slower than desktops on a cold Chromium start.
+        self._ready.wait(timeout=90 if config.IS_TERMUX else 45)
 
     # -- async browser worker (runs in the dedicated thread) ----------------
     def _run(self) -> None:
@@ -189,11 +190,19 @@ class BrowserFetcher:
     async def _launch(self, playwright):
         """Launch a persistent Chrome/Chromium context, trying fallbacks."""
         errors: list[str] = []
-        attempts = [
-            ("chrome/profile", {"channel": "chrome", "user_data_dir": str(PROFILE_DIR)}),
-            ("chrome/temp", {"channel": "chrome", "user_data_dir": None}),
-            ("chromium/temp", {"user_data_dir": None}),
-        ]
+        if config.IS_TERMUX:
+            # Termux provides Chromium as a package; there is no Google Chrome
+            # channel and its sandbox is not usable inside the Android app.
+            attempts = [
+                ("termux/profile", {"user_data_dir": str(PROFILE_DIR), "chromium_sandbox": False}),
+                ("termux/temp", {"user_data_dir": None, "chromium_sandbox": False}),
+            ]
+        else:
+            attempts = [
+                ("chrome/profile", {"channel": "chrome", "user_data_dir": str(PROFILE_DIR)}),
+                ("chrome/temp", {"channel": "chrome", "user_data_dir": None}),
+                ("chromium/temp", {"user_data_dir": None}),
+            ]
         for label, cfg in attempts:
             profile = cfg["user_data_dir"]
             try:
@@ -201,15 +210,22 @@ class BrowserFetcher:
                     config.ensure_profile_dir()
                 else:
                     profile = tempfile.mkdtemp(prefix="shopping_browser_")
+                args = list(LAUNCH_ARGS)
+                if config.IS_TERMUX:
+                    args += config.TERMUX_CHROMIUM_FLAGS
                 kwargs = dict(
                     user_data_dir=profile,
                     headless=True,
-                    chromium_sandbox=True,  # keep Chrome's sandbox on for untrusted pages
+                    chromium_sandbox=cfg.get("chromium_sandbox", True),
                     viewport={"width": 1366, "height": 900},
-                    args=LAUNCH_ARGS,
+                    args=args,
                 )
                 if cfg.get("channel"):
                     kwargs["channel"] = cfg["channel"]
+                if config.IS_TERMUX:
+                    # Keep Amazon on its desktop layout, like the PC run.
+                    kwargs["user_agent"] = config.USER_AGENT
+                    kwargs["locale"] = "en-IN"
                 ctx = await playwright.chromium.launch_persistent_context(**kwargs)
                 return ctx, profile
             except Exception as exc:

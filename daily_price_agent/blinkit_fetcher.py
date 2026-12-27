@@ -470,13 +470,20 @@ class BlinkitFetcher:
     @staticmethod
     def _launch_browser(playwright):
         errors: list[str] = []
-        attempts = [
-            ("chrome", {"channel": "chrome"}),
-            ("chromium", {}),
-        ]
+        args = list(LAUNCH_ARGS)
+        if config.IS_TERMUX:
+            # Termux's Playwright uses the system Chromium package; skip the
+            # Google Chrome channel and disable the unusable sandbox.
+            args += config.TERMUX_CHROMIUM_FLAGS
+            attempts = [("termux-chromium", {"chromium_sandbox": False})]
+        else:
+            attempts = [
+                ("chrome", {"channel": "chrome"}),
+                ("chromium", {}),
+            ]
         for label, extra in attempts:
             try:
-                kwargs = dict(headless=True, args=LAUNCH_ARGS, **extra)
+                kwargs = dict(headless=True, args=args, **extra)
                 return playwright.chromium.launch(**kwargs)
             except Exception as exc:
                 errors.append(f"{label}: {exc}")

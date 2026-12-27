@@ -6,10 +6,26 @@ No credentials are hardcoded.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 OUTPUT_DIR = BASE_DIR / "output"
+
+
+def is_termux() -> bool:
+    """True when running inside Termux on Android (native, not proot)."""
+    if os.environ.get("TERMUX_VERSION") or "com.termux" in os.environ.get("PREFIX", ""):
+        return True
+    if sys.platform.startswith("android"):
+        return True
+    return Path("/data/data/com.termux/files/usr").is_dir()
+
+
+IS_TERMUX = is_termux()
+
+# Chromium flags needed by Termux's Chromium build (no usable sandbox, small /dev/shm).
+TERMUX_CHROMIUM_FLAGS = ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"]
 
 # The headless-browser profile holds the Amazon session cookies. Keep it on
 # this PC (LocalAppData), NOT in OneDrive/Documents: cloud-synced browser
