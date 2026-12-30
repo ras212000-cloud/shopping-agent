@@ -26,8 +26,6 @@ fi
 
 X11_PKG="com.termux.x11"
 if command -v pm >/dev/null 2>&1; then
-  # Some Android builds restrict `pm list packages` for apps, so only treat an
-  # empty listing as "unknown" and let `am start` / the user try anyway.
   PKGS="$(pm list packages 2>/dev/null || true)"
   if [ -n "$PKGS" ]; then
     if printf '%s\n' "$PKGS" | grep -q '^package:com\.termux\.x11$'; then
@@ -36,13 +34,10 @@ if command -v pm >/dev/null 2>&1; then
       ALT_PKG="$(printf '%s\n' "$PKGS" | grep -i 'termux.*x11\|x11.*termux' | head -n 1 | sed 's/^package://' || true)"
       if [ -n "$ALT_PKG" ]; then
         X11_PKG="$ALT_PKG"
-      else
-        echo "The Termux:X11 app is not installed." >&2
-        echo "Download termux-x11-default-release.apk from:" >&2
-        echo "  https://github.com/termux/termux-x11/releases/tag/nightly" >&2
-        echo "Install it, then run this script again." >&2
-        exit 1
       fi
+      # Android package visibility often hides other apps from `pm list
+      # packages`, so never abort here. Try launching com.termux.x11 below
+      # and let the user open the app manually if needed.
     fi
   fi
 fi
@@ -82,9 +77,15 @@ fi
 
 # Bring the Termux:X11 app to the front (ignore if blocked by the ROM; then
 # open the Termux:X11 app manually from recents).
-if ! am start --user 0 -n "$X11_PKG/com.termux.x11.MainActivity" >/dev/null 2>&1; then
-  am start --user 0 -n "$X11_PKG/.MainActivity" >/dev/null 2>&1 || \
-    echo "Could not open Termux:X11 automatically. Open the Termux:X11 app from recents to see the window." >&2
+launch_x11() {
+  am start -n "$X11_PKG/com.termux.x11.MainActivity" >/dev/null 2>&1 && return 0
+  am start --user 0 -n "$X11_PKG/com.termux.x11.MainActivity" >/dev/null 2>&1 && return 0
+  am start -n "$X11_PKG/.MainActivity" >/dev/null 2>&1 && return 0
+  monkey -p "$X11_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 && return 0
+  return 1
+}
+if ! launch_x11; then
+  echo "Open the Termux:X11 app manually from Home/recents; the Chromium window will appear there." >&2
 fi
 sleep 1
 
