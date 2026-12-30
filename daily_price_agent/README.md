@@ -159,7 +159,7 @@ Without an Amazon login, many Amazon Fresh grocery items show their historical p
    ```
 3. In the Termux:X11 window, sign in to Amazon.in (including OTP), wait until the script says signed-in was detected, then close the Chromium window. The cookies stay in `~/.local/share/daily_price_agent/browser_profile` on the phone and are reused by headless runs.
 
-If the Termux:X11 window is black, exit it from its notification, then start it manually with `termux-x11 :0 -legacy-drawing >/dev/null 2>&1 &`, `export DISPLAY=:0`, and run `python amazon_login.py` from `~/shopping-agent/daily_price_agent`.
+Opening the Termux:X11 app by itself shows **“Not connected”** — that is normal; the app only becomes a display once `termux_amazon_login.sh` starts the X server. The script does that, retries with `-legacy-drawing` if needed, and logs to `$PREFIX/tmp/termux-x11.log`. If it still doesn’t appear, open the Termux:X11 app from recents, or run `termux-x11 :0 >/dev/null 2>&1 &`, `export DISPLAY=:0`, and `python amazon_login.py` from `~/shopping-agent/daily_price_agent`.
 
 ### Daily schedule and logs
 - `crond` runs `~/.termux/shopping-agent-daily.sh` every day at **11:30 AM phone local time** (it skips a run if another `home_publish.py` is still running). Change the time with `crontab -e`, or rerun setup with a custom schedule, e.g. `PUBLISH_CRON_SCHEDULE='0 9 * * *' bash ~/termux_setup.sh`.
